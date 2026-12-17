@@ -12,6 +12,7 @@ import { sendDailyTelegramDigest } from '@/lib/telegram';
 
 export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
+export const preferredRegion = ['fra1'];
 
 export async function GET(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET?.trim();

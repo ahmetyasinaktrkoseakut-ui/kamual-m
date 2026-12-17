@@ -16,7 +16,7 @@ const HEADERS = {
 export async function scrapeSbb(): Promise<JobListing[]> {
   const res = await fetch(SBB_URL, {
     headers: HEADERS,
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(5500),
     cache: 'no-store',
   });
   if (!res.ok) {

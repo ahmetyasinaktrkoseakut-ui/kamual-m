@@ -9,6 +9,7 @@ import {
 import { CandidateProfile, JobListing } from '@/lib/types';
 
 export const maxDuration = 60;
+export const preferredRegion = ['fra1'];
 
 export async function POST(req: NextRequest) {
   try {

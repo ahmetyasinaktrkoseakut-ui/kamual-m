@@ -37,7 +37,7 @@ export async function fetchMemurlarDetail(url: string): Promise<string | null> {
 export async function scrapeMemurlar(): Promise<JobListing[]> {
   const res = await fetch(MEMURLAR_URL, {
     headers: HEADERS,
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(5500),
     cache: 'no-store',
   });
   if (!res.ok) {

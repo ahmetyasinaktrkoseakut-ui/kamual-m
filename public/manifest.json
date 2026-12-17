@@ -1,0 +1,17 @@
+{
+  "name": "KamuRadar - Kamu İlan & KPSS Otomasyonu",
+  "short_name": "KamuRadar",
+  "description": "Kariyer Kapısı, Strateji ve Bütçe (SBB), Memurlar.net, ÖSYM ve KPSS'siz kamu alımlarını profilinize göre tarayan akıllı takip uygulaması.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F8FAFC",
+  "theme_color": "#2563EB",
+  "lang": "tr",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

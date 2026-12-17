@@ -1,17 +1,20 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BellRing,
   Bookmark,
   CheckCircle2,
   Filter,
   Flame,
+  Loader2,
   Radar,
   RefreshCw,
   Search,
   Settings2,
+  ShieldCheck,
   Sparkles,
+  StopCircle,
 } from 'lucide-react';
 import { DEFAULT_PROFILE } from '@/lib/defaultProfile';
 import { evaluateListing, normalizeTr } from '@/lib/matcher';
@@ -28,20 +31,20 @@ import ListingCard from './ListingCard';
 import ProfileModal from './ProfileModal';
 
 type ViewTab =
-  | 'matching'
+  | 'exact'
+  | 'pending_ai'
   | 'all'
   | 'kpss_free'
-  | 'kariyerkapisi'
   | 'saved'
   | 'applied';
 
 type SortMode = 'score' | 'deadline' | 'newest';
 
-const STORAGE_PROFILE = 'kamuradar_profile_v1';
+const STORAGE_PROFILE = 'kamuradar_profile_v2';
 const STORAGE_SAVED = 'kamuradar_saved_v1';
 const STORAGE_APPLIED = 'kamuradar_applied_v1';
 const STORAGE_APIKEY = 'kamuradar_gemini_key_v1';
-const STORAGE_AI_MAP = 'kamuradar_ai_cache_v1';
+const STORAGE_AI_MAP = 'kamuradar_ai_cache_v2';
 
 export default function Dashboard() {
   const [payload, setPayload] = useState<ScanPayload | null>(null);
@@ -56,7 +59,7 @@ export default function Dashboard() {
   const [aiMap, setAiMap] = useState<Record<string, AiAnalysisResult>>({});
 
   // Filters
-  const [activeTab, setActiveTab] = useState<ViewTab>('matching');
+  const [activeTab, setActiveTab] = useState<ViewTab>('exact');
   const [searchQuery, setSearchQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState<ListingSource | 'all'>('all');
   const [categoryFilter, setCategoryFilter] = useState<ListingCategory | 'all'>('all');
@@ -64,11 +67,20 @@ export default function Dashboard() {
   const [hideAcademic, setHideAcademic] = useState(true);
   const [urgentOnly, setUrgentOnly] = useState(false);
 
-  // Modals / Drawers
+  // Modals / Drawers / Batch AI
   const [profileOpen, setProfileOpen] = useState(false);
   const [selectedListing, setSelectedListing] = useState<JobListing | null>(null);
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number; matched: number }>({
+    done: 0,
+    total: 0,
+    matched: 0,
+  });
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const batchAbortRef = useRef(false);
 
   // Hydrate client preferences
   useEffect(() => {
@@ -120,9 +132,7 @@ export default function Dashboard() {
     try {
       localStorage.setItem(STORAGE_PROFILE, JSON.stringify(next));
       localStorage.setItem(STORAGE_APIKEY, nextKey);
-    } catch {
-      // ignore
-    }
+    } catch {}
   };
 
   const toggleSaved = (id: string) => {
@@ -157,39 +167,67 @@ export default function Dashboard() {
 
   const stats = useMemo(() => {
     let total = 0;
-    let matching = 0;
+    let exact = 0;
+    let pendingAi = 0;
     let kpssFree = 0;
     let urgent = 0;
     const now = Date.now();
 
     for (const { listing, match } of enrichedListings) {
+      if (hideAcademic && listing.category === 'akademik') continue;
       total++;
-      if (match.status === 'uygun' || match.status === 'incele') matching++;
-      if (listing.kpssRequired === 'no' || listing.category === 'isci') kpssFree++;
-      if (listing.deadlineAt) {
+      if (match.status === 'uygun') exact++;
+      if (match.status === 'incele') pendingAi++;
+      if (
+        (listing.kpssRequired === 'no' || listing.category === 'isci') &&
+        match.status !== 'uygun_degil'
+      ) {
+        kpssFree++;
+      }
+      if (listing.deadlineAt && match.status !== 'uygun_degil') {
         const days = Math.ceil(
           (new Date(listing.deadlineAt).getTime() - now) / (1000 * 60 * 60 * 24)
         );
         if (days >= 0 && days <= 7) urgent++;
       }
     }
-    return { total, matching, kpssFree, urgent };
-  }, [enrichedListings]);
+    return { total, exact, pendingAi, kpssFree, urgent };
+  }, [enrichedListings, hideAcademic]);
+
+  const pendingItems = useMemo(
+    () =>
+      enrichedListings
+        .filter(
+          ({ listing, match }) =>
+            match.status === 'incele' && !listing.aiAnalysis && listing.category !== 'akademik'
+        )
+        .map((x) => x.listing),
+    [enrichedListings]
+  );
 
   const filteredListings = useMemo(() => {
     const q = normalizeTr(searchQuery);
     const now = Date.now();
 
     const list = enrichedListings.filter(({ listing, match }) => {
-      if (hideAcademic && listing.category === 'akademik' && activeTab !== 'saved' && activeTab !== 'applied') {
+      if (
+        hideAcademic &&
+        listing.category === 'akademik' &&
+        activeTab !== 'saved' &&
+        activeTab !== 'applied'
+      ) {
         return false;
       }
 
-      if (activeTab === 'matching' && match.status === 'uygun_degil') return false;
-      if (activeTab === 'kpss_free' && listing.kpssRequired !== 'no' && listing.category !== 'isci') {
+      if (activeTab === 'exact' && match.status !== 'uygun') return false;
+      if (activeTab === 'pending_ai' && match.status !== 'incele') return false;
+      if (
+        activeTab === 'kpss_free' &&
+        ((listing.kpssRequired !== 'no' && listing.category !== 'isci') ||
+          match.status === 'uygun_degil')
+      ) {
         return false;
       }
-      if (activeTab === 'kariyerkapisi' && listing.source !== 'kariyerkapisi') return false;
       if (activeTab === 'saved' && !savedIds.includes(listing.id)) return false;
       if (activeTab === 'applied' && !appliedIds.includes(listing.id)) return false;
 
@@ -197,7 +235,7 @@ export default function Dashboard() {
       if (categoryFilter !== 'all' && listing.category !== categoryFilter) return false;
 
       if (urgentOnly) {
-        if (!listing.deadlineAt) return false;
+        if (!listing.deadlineAt || match.status === 'uygun_degil') return false;
         const days = Math.ceil(
           (new Date(listing.deadlineAt).getTime() - now) / (1000 * 60 * 60 * 24)
         );
@@ -216,7 +254,10 @@ export default function Dashboard() {
 
     return list.sort((a, b) => {
       if (sortMode === 'score') {
-        return b.match.score - a.match.score;
+        const rank = (s: string) => (s === 'uygun' ? 3 : s === 'incele' ? 2 : 1);
+        const diff = rank(b.match.status) - rank(a.match.status);
+        if (diff !== 0) return diff;
+        return (b.listing.quota || 0) - (a.listing.quota || 0);
       }
       if (sortMode === 'deadline') {
         const da = a.listing.deadlineAt
@@ -244,6 +285,43 @@ export default function Dashboard() {
     sortMode,
   ]);
 
+  const callAnalyzeApi = async (
+    listing: JobListing,
+    force = false
+  ): Promise<{
+    analysis: AiAnalysisResult;
+    enrichedApplyUrl?: string | null;
+    enrichedDeadline?: string | null;
+  }> => {
+    const res = await fetch('/api/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        listing,
+        profile,
+        customApiKey: customApiKey || undefined,
+        force,
+      }),
+    });
+
+    const data = (await res.json()) as {
+      analysis?: AiAnalysisResult;
+      enrichedApplyUrl?: string | null;
+      enrichedDeadline?: string | null;
+      error?: string;
+    };
+
+    if (!res.ok || !data.analysis) {
+      throw new Error(data.error || 'Gemini AI analizi başarısız oldu.');
+    }
+
+    return {
+      analysis: data.analysis,
+      enrichedApplyUrl: data.enrichedApplyUrl,
+      enrichedDeadline: data.enrichedDeadline,
+    };
+  };
+
   const handleAnalyze = async (listing: JobListing, force = false) => {
     setSelectedListing(listing);
     setAnalyzeError(null);
@@ -254,37 +332,20 @@ export default function Dashboard() {
 
     setAnalyzingId(listing.id);
     try {
-      const res = await fetch('/api/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          listing,
-          profile,
-          customApiKey: customApiKey || undefined,
-          force,
-        }),
-      });
-
-      const data = (await res.json()) as {
-        analysis?: AiAnalysisResult;
-        enrichedApplyUrl?: string | null;
-        enrichedDeadline?: string | null;
-        error?: string;
-      };
-
-      if (!res.ok || !data.analysis) {
-        throw new Error(data.error || 'Gemini AI analizi başarısız oldu.');
-      }
+      const { analysis, enrichedApplyUrl, enrichedDeadline } = await callAnalyzeApi(
+        listing,
+        force
+      );
 
       const updatedListing: JobListing = {
         ...listing,
-        aiAnalysis: data.analysis,
-        applyUrl: data.enrichedApplyUrl || listing.applyUrl,
-        deadlineAt: data.enrichedDeadline || listing.deadlineAt,
+        aiAnalysis: analysis,
+        applyUrl: enrichedApplyUrl || listing.applyUrl,
+        deadlineAt: enrichedDeadline || listing.deadlineAt,
       };
 
       setAiMap((prev) => {
-        const next = { ...prev, [listing.id]: data.analysis! };
+        const next = { ...prev, [listing.id]: analysis };
         try {
           localStorage.setItem(STORAGE_AI_MAP, JSON.stringify(next));
         } catch {}
@@ -296,6 +357,52 @@ export default function Dashboard() {
     } finally {
       setAnalyzingId(null);
     }
+  };
+
+  const handleBatchVerify = async () => {
+    if (batchRunning || pendingItems.length === 0) return;
+    batchAbortRef.current = false;
+    setBatchRunning(true);
+    setBatchError(null);
+
+    const queue = pendingItems.slice(0, 15);
+    setBatchProgress({ done: 0, total: queue.length, matched: 0 });
+    let doneCount = 0;
+    let matchedCount = 0;
+
+    for (let i = 0; i < queue.length; i += 2) {
+      if (batchAbortRef.current) break;
+      const chunk = queue.slice(i, i + 2);
+      const results = await Promise.allSettled(
+        chunk.map((item) => callAnalyzeApi(item, false).then((r) => ({ item, r })))
+      );
+
+      for (const res of results) {
+        doneCount++;
+        if (res.status === 'fulfilled') {
+          const { item, r } = res.value;
+          if (r.analysis.verdict === 'UYGUN') matchedCount++;
+          setAiMap((prev) => {
+            const next = { ...prev, [item.id]: r.analysis };
+            try {
+              localStorage.setItem(STORAGE_AI_MAP, JSON.stringify(next));
+            } catch {}
+            return next;
+          });
+        } else {
+          const msg =
+            res.reason instanceof Error ? res.reason.message : 'API hatası';
+          if (msg.includes('GEMINI_API_KEY')) {
+            setBatchError(msg);
+            batchAbortRef.current = true;
+          }
+        }
+      }
+
+      setBatchProgress({ done: doneCount, total: queue.length, matched: matchedCount });
+    }
+
+    setBatchRunning(false);
   };
 
   const selectedMatch = selectedListing
@@ -323,11 +430,11 @@ export default function Dashboard() {
                 </h1>
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 border border-emerald-200">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  Canlı
+                  %100 Sıkı Filtre
                 </span>
               </div>
               <p className="text-xs text-slate-500 hidden sm:block">
-                Kariyer Kapısı • SBB Kamu İlan • Memurlar.net • ÖSYM Günlük Tarama
+                Kariyer Kapısı • SBB Kamu İlan • Memurlar.net • ÖSYM
               </p>
             </div>
           </div>
@@ -359,7 +466,7 @@ export default function Dashboard() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-6">
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-5">
         {/* Source health + Last Scan strip */}
         {payload && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-600">
@@ -392,42 +499,97 @@ export default function Dashboard() {
           </div>
         )}
 
+        {/* Batch AI Verification Banner when pending items exist */}
+        {!loading && (pendingItems.length > 0 || batchRunning) && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3.5">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-amber-600 shrink-0" />
+                <p className="text-xs sm:text-sm font-bold text-slate-900">
+                  {batchRunning
+                    ? `Gemini AI tam metin/PDF tarıyor: ${batchProgress.done} / ${batchProgress.total} (Kesin uygun bulunan: ${batchProgress.matched})`
+                    : `${pendingItems.length} ilanın başlığı genel (içinde lise kadrosu olabilir)`}
+                </p>
+              </div>
+              <p className="mt-0.5 text-xs text-slate-600">
+                Yanlış eşleşme olmaması için belirsiz ilanlar <strong>Kesin Uygun (%100)</strong>{' '}
+                sekmesine alınmaz. Butona basarak Gemini AI ile tek seferde PDF ve tam metinlerini
+                taratıp sadece %100 uyanları ayıklayabilirsiniz.
+              </p>
+              {batchError && (
+                <p className="mt-1.5 text-xs font-semibold text-rose-600">{batchError}</p>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {batchRunning ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    batchAbortRef.current = true;
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-rose-700 cursor-pointer"
+                >
+                  <StopCircle className="h-4 w-4" />
+                  Durdur
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleBatchVerify}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-slate-800 cursor-pointer"
+                >
+                  <Sparkles className="h-4 w-4 text-amber-300" />
+                  Gemini AI ile Doğrula ({Math.min(15, pendingItems.length)} ilan)
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* KPI Cards */}
         <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <button
             type="button"
             onClick={() => {
-              setActiveTab('all');
+              setActiveTab('exact');
               setUrgentOnly(false);
             }}
-            className="text-left rounded-2xl border border-slate-200 bg-white p-4 shadow-xs hover:border-blue-300 transition cursor-pointer"
+            className="text-left rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 shadow-xs hover:border-emerald-400 transition cursor-pointer"
           >
-            <p className="text-xs font-semibold text-slate-500">Toplam Aktif İlan</p>
-            <p className="mt-1.5 text-2xl font-extrabold text-slate-900">
-              {loading ? '—' : stats.total}
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-emerald-800">
+                Kesin Uygun (%100)
+              </p>
+              <ShieldCheck className="h-4 w-4 text-emerald-600" />
+            </div>
+            <p className="mt-1.5 text-2xl font-extrabold text-emerald-700">
+              {loading ? '—' : stats.exact}
             </p>
-            <p className="mt-1 text-[11px] text-slate-500">4 resmî/kamu kaynağından</p>
+            <p className="mt-1 text-[11px] text-emerald-700/80">
+              Lise • {profile.kpssScore} KPSS • {profile.licenses.join(', ')}
+            </p>
           </button>
 
           <button
             type="button"
             onClick={() => {
-              setActiveTab('matching');
+              setActiveTab('pending_ai');
               setUrgentOnly(false);
             }}
-            className="text-left rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 shadow-xs hover:border-emerald-400 transition cursor-pointer"
+            className="text-left rounded-2xl border border-amber-200 bg-amber-50/40 p-4 shadow-xs hover:border-amber-400 transition cursor-pointer"
           >
             <div className="flex items-center justify-between">
-              <p className="text-xs font-semibold text-emerald-800">
-                Sana Uygun & İncele
+              <p className="text-xs font-semibold text-amber-800">
+                AI Doğrulama Bekleyen
               </p>
-              <Sparkles className="h-4 w-4 text-emerald-600" />
+              <Sparkles className="h-4 w-4 text-amber-600" />
             </div>
-            <p className="mt-1.5 text-2xl font-extrabold text-emerald-700">
-              {loading ? '—' : stats.matching}
+            <p className="mt-1.5 text-2xl font-extrabold text-amber-700">
+              {loading ? '—' : stats.pendingAi}
             </p>
-            <p className="mt-1 text-[11px] text-emerald-700/80">
-              Lise • {profile.kpssScore} KPSS • {profile.licenses.join(', ')}
+            <p className="mt-1 text-[11px] text-amber-700/80">
+              PDF / tam metin incelenmeli
             </p>
           </button>
 
@@ -446,7 +608,7 @@ export default function Dashboard() {
             <p className="mt-1.5 text-2xl font-extrabold text-teal-700">
               {loading ? '—' : stats.kpssFree}
             </p>
-            <p className="mt-1 text-[11px] text-slate-500">Puan şartsız & İŞKUR alımları</p>
+            <p className="mt-1 text-[11px] text-slate-500">Engelli/eski hükümlü hariç</p>
           </button>
 
           <button
@@ -469,7 +631,7 @@ export default function Dashboard() {
               {loading ? '—' : stats.urgent}
             </p>
             <p className="mt-1 text-[11px] text-slate-500">
-              {urgentOnly ? 'Acil filtresi açık' : 'Başvurusu bitmek üzere'}
+              {urgentOnly ? 'Acil filtresi açık' : `Toplam ${stats.total} aktif ilan`}
             </p>
           </button>
         </section>
@@ -478,10 +640,10 @@ export default function Dashboard() {
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
           {(
             [
-              { id: 'matching', label: 'Sana Uygun & İncele', count: stats.matching },
+              { id: 'exact', label: 'Kesin Uygun (%100)', count: stats.exact, icon: ShieldCheck },
+              { id: 'pending_ai', label: 'AI Doğrulama Bekleyen', count: stats.pendingAi, icon: Sparkles },
               { id: 'all', label: 'Tüm İlanlar', count: stats.total },
               { id: 'kpss_free', label: 'KPSS’siz / İşçi', count: stats.kpssFree },
-              { id: 'kariyerkapisi', label: 'Kariyer Kapısı' },
               { id: 'saved', label: 'Kaydettiklerim', count: savedIds.length, icon: Bookmark },
               { id: 'applied', label: 'Başvurduklarım', count: appliedIds.length, icon: CheckCircle2 },
             ] as Array<{
@@ -569,7 +731,7 @@ export default function Dashboard() {
               onChange={(e) => setSortMode(e.target.value as SortMode)}
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none"
             >
-              <option value="score">Sırala: Uyum Skoru</option>
+              <option value="score">Sırala: Kesin Uygun Önce</option>
               <option value="deadline">Sırala: Son Başvuru</option>
               <option value="newest">Sırala: En Yeni</option>
             </select>
@@ -618,24 +780,45 @@ export default function Dashboard() {
         ) : filteredListings.length === 0 ? (
           <div className="rounded-2xl border border-slate-200 bg-white py-14 px-6 text-center">
             <p className="text-base font-bold text-slate-800">
-              Bu filtreyle eşleşen ilan bulunamadı
+              {activeTab === 'exact'
+                ? 'Şu an %100 kesinleşmiş eşleşme bu listede yok'
+                : 'Bu filtreyle eşleşen ilan bulunamadı'}
             </p>
-            <p className="mt-1 text-xs text-slate-500">
-              “Tüm İlanlar” sekmesine geçebilir veya arama kelimenizi temizleyebilirsiniz.
+            <p className="mt-1 text-xs text-slate-500 max-w-md mx-auto">
+              {activeTab === 'exact' && pendingItems.length > 0
+                ? `${pendingItems.length} adet genel başlıklı ilan (Üniversite/Bakanlık sözleşmeli alımları) henüz Gemini AI ile taranmadı. Aşağıdaki butonla PDF ve tam metinlerini taratıp lise + 68 KPSS'ye %100 uyanları çıkarabilirsiniz.`
+                : '“Tüm İlanlar” sekmesine geçebilir veya arama kelimenizi temizleyebilirsiniz.'}
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('all');
-                setSearchQuery('');
-                setSourceFilter('all');
-                setCategoryFilter('all');
-                setUrgentOnly(false);
-              }}
-              className="mt-4 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 cursor-pointer"
-            >
-              Filtreleri Sıfırla
-            </button>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              {activeTab === 'exact' && pendingItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleBatchVerify}
+                  disabled={batchRunning}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  {batchRunning ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                  )}
+                  Belirsiz İlanları Gemini AI ile Tara
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('all');
+                  setSearchQuery('');
+                  setSourceFilter('all');
+                  setCategoryFilter('all');
+                  setUrgentOnly(false);
+                }}
+                className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 cursor-pointer"
+              >
+                Tüm İlanları Gör
+              </button>
+            </div>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">

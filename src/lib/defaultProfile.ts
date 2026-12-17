@@ -12,6 +12,9 @@ export const DEFAULT_PROFILE: CandidateProfile = {
   excludedKeywords: [
     'gassal',
     'gassallık',
+    'engelli',
+    'eski hükümlü',
+    'terörle mücadele',
     'öğretim üyesi',
     'öğretim elemanı',
     'araştırma görevlisi',

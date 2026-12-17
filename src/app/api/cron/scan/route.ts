@@ -29,9 +29,8 @@ export async function GET(req: NextRequest) {
   if (apiKey) {
     const priorityCandidates = scan.listings
       .map((l) => ({ l, ev: evaluateListing(l, DEFAULT_PROFILE) }))
-      .filter((x) => x.ev.status === 'incele' || x.ev.status === 'uygun')
-      .sort((a, b) => b.ev.score - a.ev.score)
-      .slice(0, 4);
+      .filter((x) => x.ev.status === 'incele')
+      .slice(0, 8);
 
     for (const item of priorityCandidates) {
       try {

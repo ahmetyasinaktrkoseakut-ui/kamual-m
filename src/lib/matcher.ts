@@ -71,7 +71,6 @@ export function parseTurkishDateRangeToDeadline(
   if (!rangeText) return null;
   const norm = normalizeTr(rangeText);
 
-  // Formats: "17 aralık - 24 aralık", "17 aralık 2026 - 4 ocak 2027", "24.12.2026"
   const fullDates = [...norm.matchAll(/(\d{1,2})[./](\d{1,2})[./](20\d{2})/g)];
   if (fullDates.length > 0) {
     const last = fullDates[fullDates.length - 1];
@@ -95,7 +94,6 @@ export function parseTurkishDateRangeToDeadline(
   let year = last[3] ? Number(last[3]) : referenceDate.getFullYear();
   if (!last[3]) {
     const refMonth = referenceDate.getMonth();
-    // Example: today is Dec 2026 and date range is "17 Aralık - 4 Ocak" or "1 Mart - 12 Mart"
     if (endMonth < startMonth || (refMonth >= 10 && endMonth <= 3)) {
       year = referenceDate.getFullYear() + 1;
     }
@@ -115,7 +113,6 @@ export function extractMetadataFromText(text: string): {
 } {
   const norm = normalizeTr(text);
 
-  // City match (search longest first or exact word boundary)
   let city: string | null = null;
   for (const c of TURKISH_CITIES) {
     const cNorm = normalizeTr(c);
@@ -126,17 +123,15 @@ export function extractMetadataFromText(text: string): {
     }
   }
 
-  // Quota match
   let quota: number | null = null;
   const qMatch =
-    norm.match(/\b(\d{1,4})\s+(?:adet\s+)?(?:kişilik|kişi|personel|memur|işçi|sözleşmeli|kadro|pozisyon|uzman|mühendis|güvenlik|destek|hizmetli|şoför|bilişim|öğretim|asistan|hekim)/i) ||
+    norm.match(/\b(\d{1,4})\s+(?:adet\s+)?(?:kişilik|kişi|personel|memur|işçi|sözleşmeli|kadro|pozisyon|uzman|mühendis|güvenlik|destek|hizmetli|şoför|bilişim|öğretim|asistan|hekim|zabıta|itfaiye)/i) ||
     norm.match(/(\d{1,4})\s*(?:adet|kişi)\b/i);
   if (qMatch) {
     const num = Number(qMatch[1]);
     if (num > 0 && num < 50000) quota = num;
   }
 
-  // KPSS requirement
   let kpssRequired: 'yes' | 'no' | 'unknown' = 'unknown';
   if (
     /kpss['’]?\s*siz|kpss\s*şartsız|kpss\s*şartı\s*(?:yok|aranmaz|aranmamaktadır)|kpss\s*olmadan|kpss\s*puansız/.test(
@@ -148,7 +143,6 @@ export function extractMetadataFromText(text: string): {
     kpssRequired = 'yes';
   }
 
-  // Min KPSS score(s)
   const scoreMatches = [
     ...norm.matchAll(/(?:en\s*az\s*|taban\s*|asgari\s*)?(50|55|60|65|70|75|80|85|90)\s*(?:ve\s*üzeri\s*)?(?:puan|kpss)/g),
     ...norm.matchAll(/kpss\s*(?:\([a-z0-9]+\)\s*)?(?:en\s*az\s*)?(50|55|60|65|70|75|80|85|90)/g),
@@ -157,32 +151,33 @@ export function extractMetadataFromText(text: string): {
   if (scoreMatches.length > 0) {
     const nums = scoreMatches.map((m) => Number(m[1])).filter((n) => !Number.isNaN(n));
     if (nums.length > 0) {
-      // Take the lowest mentioned threshold (e.g., "60 ve 70 KPSS" -> 60)
       minKpssScore = Math.min(...nums);
     }
   }
 
-  // Education tags
   const tags = new Set<EducationTag>();
   if (/ilköğretim|ortaokul/.test(norm)) tags.add('ilkogretim');
   if (/ortaöğretim|lise\s*mezun|lise\s*ve\s*dengi|2001\b|p94\b/.test(norm)) tags.add('ortaogretim');
   if (/ön\s*lisans|önlisans|p93\b/.test(norm)) tags.add('onlisans');
-  if (/lisans\s*mezun|fakülte|\blisans\b(?!\s*üstü)|p3\b|uzman\s*yardımcısı|müfettiş\s*yardımcısı|avukat|mühendis|kontrolör/.test(norm)) {
+  if (
+    /lisans\s*mezun|fakülte|\blisans\b(?!\s*üstü)|p3\b|uzman\s*yardımcısı|müfettiş\s*yardımcısı|avukat|mühendis|kontrolör|bilişim\s*personeli|sözleşmeli\s*bilişim|\bpilot\b/.test(
+      norm
+    )
+  ) {
     tags.add('lisans');
   }
   if (tags.size === 0) tags.add('belirsiz');
 
-  // Category
   let category: ListingCategory = 'diger';
-  if (/merkezi\s*(?:atama|yerleştirme)|kpss-20\d{2}\/\d|tercih\s*kılavuzu/.test(norm)) {
+  if (/merkezi\s*(?:atama|yerleştirme)|kpss-20\d{2}\/\d|tercih\s*kılavuzu|tablo-[123]/.test(norm)) {
     category = 'merkezi_atama';
   } else if (/öğretim\s*üyesi|öğretim\s*elemanı|araştırma\s*görevlisi|doktor\s*öğretim|profesör|doçent|akademik\s*personel/.test(norm)) {
     category = 'akademik';
-  } else if (/işçi|daimi\s*işçi|geçici\s*işçi|işkur|beko|temizlik\s*işçisi/.test(norm)) {
+  } else if (/işçi|daimi\s*işçi|geçici\s*işçi|işkur|temizlik\s*işçisi/.test(norm)) {
     category = 'isci';
   } else if (/4\/b|sözleşmeli/.test(norm)) {
     category = 'sozlesmeli';
-  } else if (/memur|zabıt\s*katibi|infaz\s*ve\s*koruma|uzman\s*yardımcısı|müfettiş|bekçi|polis|asker/.test(norm)) {
+  } else if (/memur|zabıt\s*katibi|zabıta|itfaiye|infaz\s*ve\s*koruma|uzman\s*yardımcısı|müfettiş|bekçi|polis|asker/.test(norm)) {
     category = 'memur';
   }
 
@@ -196,44 +191,68 @@ export function extractMetadataFromText(text: string): {
   };
 }
 
+/**
+ * STRICT %100 MATCHING ENGINE:
+ * - 'uygun' (100%): ONLY when Gemini AI explicitly returned UYGUN, OR when
+ *   full listing metadata explicitly confirms education + KPSS/KPSS-free + zero blockers.
+ * - 'incele' (0%): Generic/ambiguous listings whose PDF/full text has NOT yet been
+ *   verified by Gemini AI. NEVER shown as "%70 uygun"!
+ * - 'uygun_degil' (0%): Any listing with a confirmed disqualifier (lisans/önlisans only,
+ *   min KPSS > user score, excluded keywords like gassal/engelli/eski hükümlü, missing
+ *   license/certificate, specialized higher-ed title).
+ */
 export function evaluateListing(
   listing: JobListing,
   profile: CandidateProfile
 ): RuleMatchResult {
-  // If Gemini already analyzed this listing, surface its verdict cleanly
+  // 1. If Gemini AI already analyzed this listing, trust its strict verdict
   if (listing.aiAnalysis) {
     const ai = listing.aiAnalysis;
-    const status =
-      ai.verdict === 'UYGUN'
-        ? 'uygun'
-        : ai.verdict === 'KISMEN_UYGUN' || ai.verdict === 'INCELEME_GEREKLI'
-          ? 'incele'
-          : 'uygun_degil';
-    const reasons: MatchReason[] = [
-      {
-        label: `Gemini AI: %${ai.matchScore} uyum`,
-        type: status === 'uygun' ? 'ok' : status === 'incele' ? 'warn' : 'fail',
-      },
-      ...ai.eligiblePositions.slice(0, 2).map((p) => ({
-        label: p,
-        type: 'ok' as const,
-      })),
-      ...ai.missingRequirements.slice(0, 2).map((m) => ({
-        label: m,
-        type: 'fail' as const,
-      })),
-    ];
-    return { status, score: ai.matchScore, reasons };
+    if (ai.verdict === 'UYGUN') {
+      return {
+        status: 'uygun',
+        score: 100,
+        reasons: [
+          { label: 'Gemini AI: %100 Şartlara Uygun', type: 'ok' },
+          ...ai.eligiblePositions.slice(0, 2).map((p) => ({
+            label: p,
+            type: 'ok' as const,
+          })),
+        ],
+      };
+    }
+
+    if (ai.verdict === 'INCELEME_GEREKLI') {
+      return {
+        status: 'incele',
+        score: 0,
+        reasons: [
+          { label: 'AI: İlan metninde şartlar eksik/belirsiz', type: 'warn' },
+        ],
+      };
+    }
+
+    // UYGUN_DEGIL or KISMEN_UYGUN (user wants 100% strict match, no partial false positives!)
+    return {
+      status: 'uygun_degil',
+      score: 0,
+      reasons:
+        ai.missingRequirements.length > 0
+          ? ai.missingRequirements.slice(0, 3).map((m) => ({
+              label: m,
+              type: 'fail' as const,
+            }))
+          : [{ label: `AI: ${ai.educationRequired || 'Şartlar uymuyor'}`, type: 'fail' }],
+    };
   }
 
   const combined = normalizeTr(
     `${listing.institution} ${listing.title} ${listing.rawSummary}`
   );
   const reasons: MatchReason[] = [];
-  let score = 55;
   let hardBlock = false;
 
-  // 1. Excluded keywords (e.g., gassal, öğretim üyesi, etc.)
+  // 2. Excluded keywords (gassal, engelli, eski hükümlü, öğretim üyesi, etc.)
   for (const kw of profile.excludedKeywords) {
     const k = normalizeTr(kw);
     if (k && combined.includes(k)) {
@@ -242,7 +261,7 @@ export function evaluateListing(
     }
   }
 
-  // 2. Academic category check for non-academic profile
+  // 3. Academic block for non-lisans
   if (listing.category === 'akademik' && profile.educationLevel !== 'lisans') {
     hardBlock = true;
     if (!reasons.some((r) => r.type === 'fail')) {
@@ -250,12 +269,19 @@ export function evaluateListing(
     }
   }
 
-  // 3. Education compatibility when profile is ortaogretim
-  const mentionsLise = /ortaöğretim|lise|herhangi\s*bir\s*ortaöğretim|2001\b|p94\b/.test(combined);
-  const mentionsHigherOnlyRole =
-    /uzman\s*yardımcısı|müfettiş\s*yardımcısı|bilişim\s*personeli|sözleşmeli\s*bilişim|\bavukat\b|\bmühendis\b|\bmimar\b|\btabip\b|\bhekim\b|\beczacı\b|diş\s*tabibi|veteriner|\bhemşire\b|\bebe\b|\bpsikolog\b|sosyal\s*çalışmacı|\bhakim\b|\bsavcı\b|kaymakam|muhasebat\s*kontrolör|vergi\s*müfettiş|denetçi|\bi̇lahiyat\b|önlisans\s*mezun|ön\s*lisans\s*mezun|lisans\s*mezun|yüksek\s*lisans|doktora/.test(
+  // 4. Education check (STRICT)
+  const explicitlyAcceptsLise =
+    /ortaöğretim|lise\s*mezun|lise\s*ve\s*dengi|herhangi\s*bir\s*ortaöğretim|2001\b|p94\b/.test(
+      combined
+    ) ||
+    listing.educationTags.includes('ortaogretim') ||
+    listing.educationTags.includes('ilkogretim');
+
+  const higherEdOrSpecializedRole =
+    /uzman\s*yardımcısı|uzman\s*personel|müfettiş|bilişim\s*personeli|sözleşmeli\s*bilişim|siber\s*güvenlik|3\s*katına\s*kadar\s*ücret|\bpilot\b|\bavukat\b|\bmühendis\b|\bmimar\b|\btekniker\b|\btabip\b|\bhekim\b|\beczacı\b|diş\s*tabibi|veteriner|\bhemşire\b|\bebe\b|\bpsikolog\b|sosyal\s*çalışmacı|\bhakim\b|\bsavcı\b|kaymakam|kontrolör|denetçi|muhasebeci|ilahiyat|yeterlik\s*belgesi|hafızlık|önlisans\s*mezun|ön\s*lisans\s*mezun|lisans\s*mezun|yüksek\s*lisans|doktora|proje\s*bazlı\s*sözleşmeli|kültür\s*ve\s*turizm\s*uzman/.test(
       combined
     );
+
   const taggedHigherOnly =
     !listing.educationTags.includes('ortaogretim') &&
     !listing.educationTags.includes('ilkogretim') &&
@@ -263,24 +289,22 @@ export function evaluateListing(
     (listing.educationTags.includes('onlisans') || listing.educationTags.includes('lisans'));
 
   if (profile.educationLevel === 'ortaogretim') {
-    if (mentionsLise && !taggedHigherOnly) {
-      score += 24;
-      reasons.push({ label: 'Ortaöğretim / Lise uygun', type: 'ok' });
-    } else if (mentionsHigherOnlyRole || taggedHigherOnly) {
+    if (taggedHigherOnly) {
       hardBlock = true;
-      reasons.push({ label: 'Lisans/Önlisans veya uzmanlık şartı', type: 'fail' });
-    } else if (
-      /sözleşmeli\s*personel|destek\s*personeli|hizmetli|şoför|işçi|memur\s*al/.test(combined)
-    ) {
-      score += 10;
-      reasons.push({ label: 'Lise kadrosu olabilir (İncele)', type: 'warn' });
+      reasons.push({ label: 'Sadece Lisans / Ön Lisans mezunu', type: 'fail' });
+    } else if (higherEdOrSpecializedRole && !explicitlyAcceptsLise) {
+      hardBlock = true;
+      reasons.push({ label: 'Lisans / Ön Lisans veya uzmanlık kadrosu', type: 'fail' });
+    } else if (explicitlyAcceptsLise) {
+      reasons.push({ label: 'Ortaöğretim / Lise geçiyor', type: 'ok' });
     }
   }
 
-  // 4. KPSS check
+  // 5. KPSS threshold check (STRICT)
+  let kpssConfirmedOk = false;
   if (listing.kpssRequired === 'no') {
     if (profile.includeKpssFree) {
-      score += 22;
+      kpssConfirmedOk = true;
       reasons.push({ label: "KPSS'siz / KPSS Şartsız", type: 'ok' });
     } else {
       hardBlock = true;
@@ -288,7 +312,7 @@ export function evaluateListing(
     }
   } else if (listing.minKpssScore !== null) {
     if (profile.kpssScore >= listing.minKpssScore) {
-      score += 18;
+      kpssConfirmedOk = true;
       reasons.push({
         label: `KPSS ${profile.kpssScore} ≥ ${listing.minKpssScore}`,
         type: 'ok',
@@ -300,85 +324,93 @@ export function evaluateListing(
         type: 'fail',
       });
     }
-  } else if (listing.category === 'isci') {
-    score += 20;
-    reasons.push({ label: 'İşçi alımı (Genelde KPSS’siz/Kura)', type: 'ok' });
-  } else if (listing.category === 'merkezi_atama') {
-    score += 20;
-    reasons.push({ label: 'ÖSYM Merkezi Atama', type: 'ok' });
+  } else if (listing.category === 'merkezi_atama' && explicitlyAcceptsLise) {
+    kpssConfirmedOk = true;
+    reasons.push({ label: 'ÖSYM Merkezi Atama (Ortaöğretim)', type: 'ok' });
   }
 
-  // 5. License / Certificate checks
+  // 6. License & Certificate blockers (STRICT)
   const hasCert = (code: string) =>
     profile.certificates.some((c) => c.toUpperCase() === code.toUpperCase());
   const hasLic = (lic: string) =>
     profile.licenses.some((l) => l.toUpperCase() === lic.toUpperCase());
 
-  if (/\b(d|de|c|ce)\s*sınıfı\s*sürücü|d\s*ehliyet|c\s*ehliyet/.test(combined)) {
+  if (/\b(d|de|c|ce)\s*sınıfı\s*sürücü|\bd\s*ehliyet|\bc\s*ehliyet/.test(combined)) {
     const needsD = /\b(d|de)\s*sınıfı|\bd\s*ehliyet/.test(combined);
     const needsC = /\b(c|ce)\s*sınıfı|\bc\s*ehliyet/.test(combined);
     if ((needsD && !hasLic('D') && !hasLic('DE')) || (needsC && !hasLic('C') && !hasLic('CE'))) {
       hardBlock = true;
-      reasons.push({ label: 'Üst sınıf ehliyet (C/D) gerekli', type: 'fail' });
+      reasons.push({ label: 'C / D sınıfı ehliyet gerekli', type: 'fail' });
     }
   } else if (/şoför|b\s*sınıfı\s*(?:sürücü|ehliyet)/.test(combined) && hasLic('B')) {
-    score += 14;
-    reasons.push({ label: 'B Ehliyetiniz uyumlu', type: 'ok' });
+    reasons.push({ label: 'B Ehliyet uyumlu', type: 'ok' });
   }
 
-  if (/özel\s*güvenlik|güvenlik\s*görevlisi|silahlı\s*güvenlik|silahsız\s*güvenlik/.test(combined) && !hasCert('6551')) {
+  if (
+    /özel\s*güvenlik|güvenlik\s*görevlisi|silahlı\s*güvenlik|silahsız\s*güvenlik|6551/.test(
+      combined
+    ) &&
+    !hasCert('6551')
+  ) {
     hardBlock = true;
     reasons.push({ label: 'Özel Güvenlik Kimlik Kartı (6551) ister', type: 'fail' });
   }
 
-  if (/kalorifer|ateşçi/.test(combined) && !hasCert('6251')) {
+  if (/kalorifer|ateşçi|6251|6297/.test(combined) && !hasCert('6251')) {
     hardBlock = true;
     reasons.push({ label: 'Kalorifer Ateşçiliği Sertifikası ister', type: 'fail' });
   }
 
-  if (/\başçı\b|aşçılık/.test(combined) && !hasCert('6205') && !mentionsLise) {
+  if (/\başçı\b|aşçılık|6205/.test(combined) && !hasCert('6205') && !explicitlyAcceptsLise) {
     hardBlock = true;
-    reasons.push({ label: 'Aşçılık belgesi/alanı gerekebilir', type: 'fail' });
+    reasons.push({ label: 'Aşçılık sertifikası/alanı gerekir', type: 'fail' });
   }
 
-  if (/bilgisayar\s*işletmen|6225/.test(combined) && !hasCert('6225')) {
-    reasons.push({ label: 'PC Sertifikası (6225) sorulabilir', type: 'warn' });
-    score -= 10;
+  if (/bilgisayar\s*işletmenliği\s*sertifikası|6225/.test(combined) && !hasCert('6225')) {
+    hardBlock = true;
+    reasons.push({ label: 'PC Sertifikası (6225) ister', type: 'fail' });
   }
 
-  // 6. City preference boost
+  // City preference check (strict if user selected a specific city)
   if (profile.preferredCities.length > 0 && listing.city) {
     const cityMatch = profile.preferredCities.some(
       (c) => normalizeTr(c) === normalizeTr(listing.city || '')
     );
-    if (cityMatch) {
-      score += 8;
-      reasons.push({ label: `Şehir uyumu: ${listing.city}`, type: 'ok' });
-    } else {
-      score -= 8;
+    if (!cityMatch && listing.city !== 'Tüm Türkiye') {
+      hardBlock = true;
+      reasons.push({ label: `Şehir farklı (${listing.city})`, type: 'fail' });
     }
   }
 
-  // 7. Imam Hatip note
-  if (/imam\s*hatip|2049/.test(combined) && !hardBlock) {
-    score += 12;
-    reasons.push({ label: 'İmam Hatip Lisesi (2049) avantajı', type: 'ok' });
-  }
-
-  const clampedScore = Math.max(5, Math.min(99, score));
   if (hardBlock) {
-    return { status: 'uygun_degil', score: Math.min(35, clampedScore), reasons };
+    return { status: 'uygun_degil', score: 0, reasons };
   }
 
-  if (clampedScore >= 72) {
-    if (reasons.length === 0) {
-      reasons.push({ label: 'Genel şartlara uygun görünüyor', type: 'ok' });
-    }
-    return { status: 'uygun', score: clampedScore, reasons };
+  // ONLY mark 'uygun' (100%) if BOTH education AND KPSS/KPSS-free are explicitly confirmed!
+  // Never guess "%70" on generic titles like "X Bakanlığı 40 Sözleşmeli Personel"!
+  const isConfirmedLiseAndKpss =
+    explicitlyAcceptsLise &&
+    kpssConfirmedOk &&
+    !higherEdOrSpecializedRole;
+
+  if (isConfirmedLiseAndKpss) {
+    return {
+      status: 'uygun',
+      score: 100,
+      reasons:
+        reasons.length > 0
+          ? reasons
+          : [{ label: 'Ortaöğretim & KPSS şartı doğrulandı', type: 'ok' }],
+    };
   }
 
-  if (reasons.length === 0) {
-    reasons.push({ label: 'Detay şartları Gemini AI ile kontrol edin', type: 'warn' });
-  }
-  return { status: 'incele', score: clampedScore, reasons };
+  // Otherwise: needs Gemini AI verification of full text / PDF!
+  return {
+    status: 'incele',
+    score: 0,
+    reasons: [
+      { label: 'Tam metin / PDF doğrulanmadı — AI ile kontrol et', type: 'warn' },
+      ...reasons.filter((r) => r.type === 'ok').slice(0, 2),
+    ],
+  };
 }

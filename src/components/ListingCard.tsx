@@ -80,16 +80,16 @@ export default function ListingCard({
   const statusBadge =
     match.status === 'uygun'
       ? {
-          text: listing.aiAnalysis ? `AI: %${match.score} Uygun` : `Sana Uygun (%${match.score})`,
+          text: listing.aiAnalysis ? 'AI: %100 Uygun' : '%100 Uygun',
           cls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
         }
       : match.status === 'incele'
         ? {
-            text: listing.aiAnalysis ? `AI: Kısmen (%${match.score})` : 'AI ile İncele',
+            text: 'AI Doğrulama Bekliyor',
             cls: 'bg-amber-50 text-amber-700 border-amber-200',
           }
         : {
-            text: listing.aiAnalysis ? 'AI: Uygun Değil' : 'Şart Uymuyor',
+            text: listing.aiAnalysis ? 'AI: Uygun Değil' : 'Uygun Değil',
             cls: 'bg-rose-50 text-rose-700 border-rose-200',
           };
 

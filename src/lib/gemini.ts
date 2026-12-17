@@ -29,7 +29,7 @@ async function fetchListingContentForAi(listing: JobListing): Promise<{
     const preview = await fetchKariyerKapisiDetail(listing.guid);
     if (preview) {
       const plain = stripHtmlAndBbCode(preview.ilanMetni || '');
-      textContent += `\n\n--- RESMİ İLAN METNİ ---\nBirim: ${preview.birimAdi || ''}\nKontenjan: ${preview.kontenjan || ''}\nBaşvuru Tarihleri: ${preview.basTarih || ''} - ${preview.bitTarih || ''}\n\n${plain.slice(0, 18000)}`;
+      textContent += `\n\n--- RESMİ İLAN METNİ ---\nBirim: ${preview.birimAdi || ''}\nKontenjan: ${preview.kontenjan || ''}\nBaşvuru Tarihleri: ${preview.basTarih || ''} - ${preview.bitTarih || ''}\n\n${plain.slice(0, 20000)}`;
       if (preview.basvuruLinki && preview.basvuruLinki.startsWith('http')) {
         enrichedApplyUrl = preview.basvuruLinki;
       }
@@ -59,11 +59,11 @@ async function fetchListingContentForAi(listing: JobListing): Promise<{
           const html = new TextDecoder('utf-8').decode(buf);
           const $ = cheerio.load(html);
           $('script, style').remove();
-          textContent += `\n\n--- SBB DETAY ---\n${stripHtmlAndBbCode($('body').text()).slice(0, 14000)}`;
+          textContent += `\n\n--- SBB DETAY ---\n${stripHtmlAndBbCode($('body').text()).slice(0, 16000)}`;
         }
       }
     } catch {
-      // fallback to title/summary
+      // fallback
     }
     return { textContent, pdfBase64, enrichedApplyUrl, enrichedDeadline };
   }
@@ -71,7 +71,7 @@ async function fetchListingContentForAi(listing: JobListing): Promise<{
   if (listing.source === 'memurlar') {
     const det = await fetchMemurlarDetail(listing.url);
     if (det) {
-      textContent += `\n\n--- İLAN METNİ ---\n${det.slice(0, 16000)}`;
+      textContent += `\n\n--- İLAN METNİ ---\n${det.slice(0, 18000)}`;
     }
     return { textContent, pdfBase64, enrichedApplyUrl, enrichedDeadline };
   }
@@ -88,7 +88,7 @@ async function fetchListingContentForAi(listing: JobListing): Promise<{
         const html = await res.text();
         const $ = cheerio.load(html);
         $('script, style, nav, footer').remove();
-        textContent += `\n\n--- SAYFA METNİ ---\n${stripHtmlAndBbCode($('body').text()).slice(0, 14000)}`;
+        textContent += `\n\n--- SAYFA METNİ ---\n${stripHtmlAndBbCode($('body').text()).slice(0, 16000)}`;
       }
     }
   } catch {
@@ -118,37 +118,40 @@ export async function analyzeListingWithGemini(
     lisans: 'Lisans',
   };
 
-  const prompt = `Sen Türkiye kamu personel alımları ve KPSS kılavuzları konusunda uzman bir kariyer danışmanısın.
-Aşağıdaki aday profilini ve kamu ilanı metnini (veya ekli PDF'i) çok dikkatli incele. Adayın bu ilandaki kadrolardan EN AZ BİRİNE başvurup başvuramayacağını net olarak tespit et.
+  const prompt = `Sen Türkiye kamu personel alımları ve KPSS mevzuatı konusunda SIKI ve SIFIR TOLERANSLI bir denetçisin.
+Görevin: İlan metnini (veya ekli PDF'i) satır satır okuyup, aşağıdaki adayın bu ilandaki kadrolardan EN AZ BİRİNE %100 TÜM ŞARTLARI KARŞILAYARAK DOĞRUDAN BAŞVURUP BAŞVURAMAYACAĞINI tespit etmek.
 
-ADAY PROFİLİ:
-- Öğrenim Düzeyi: ${eduMap[profile.educationLevel]} (${profile.highSchoolType})
-- Nitelik Kodları: ${profile.nitelikCodes.join(', ') || 'Yok'}
+ADAY PROFİLİ (KESİN SINIRLAR):
+- Öğrenim Düzeyi: ${eduMap[profile.educationLevel]} — Sadece "${profile.highSchoolType}" mezunu (Ön lisans veya Lisans mezunu DEĞİLDİR; elektrik/makine/bilişim/sağlık/hemşirelik/aşçılık gibi başka meslek lisesi alanlarından mezun DEĞİLDİR!)
 - KPSS Puanı (${profile.kpssType}): ${profile.kpssScore}
-- Sürücü Belgesi: ${profile.licenses.join(', ') || 'Yok'}
-- Sertifikalar: ${profile.certificates.length > 0 ? profile.certificates.join(', ') : 'Yok (Bilgisayar sertifikası 6225, Güvenlik 6551, Kalorifer sertifikası YOK)'}
-- Başvurmak İstemediği / Hariç Tutulan Görevler: ${profile.excludedKeywords.join(', ') || 'Yok'}
+- Sürücü Belgesi: Sadece ${profile.licenses.join(', ') || 'Yok'} sınıfı (C, CE, D, DE ehliyeti YOK)
+- Sertifikalar: ${profile.certificates.length > 0 ? profile.certificates.join(', ') : 'HİÇBİR SERTİFİKASI YOK (6225 Bilgisayar sertifikası YOK, 6551 Özel Güvenlik kartı YOK, Kalorifer sertifikası YOK, Aşçılık belgesi YOK, SRC/Psikoteknik YOK)'}
+- Durumu: Engelli DEĞİL, eski hükümlü DEĞİL, TMY/şehit yakını DEĞİL.
+- Hariç Tutulan / İstemediği Görevler: ${profile.excludedKeywords.join(', ') || 'Yok'}
 - KPSS'siz alımlara bakıyor mu: ${profile.includeKpssFree ? 'Evet' : 'Hayır'}
 
-KURALLAR:
-1. İlanda birden fazla kadro varsa (örneğin mühendis + destek personeli + şoför) adayın eğitim ve ehliyet/sertifika şartına uyan alt kadroları tek tek "eligiblePositions" listesine yaz. Eğer sadece lisans/önlisans veya uzmanlık kadroları varsa verdict "UYGUN_DEGIL" olsun.
-2. KPSS puan şartı varsa ${profile.kpssScore} puanla başvurup başvuramayacağını kontrol et (örn. 70 puan şartı varsa ve aday 68 ise UYGUN_DEGIL). KPSS şartı yoksa bunu özellikle belirt.
-3. Bilgisayar sertifikası (6225), özel güvenlik kartı (6551), kalorifer ateşçiliği veya C/D sınıfı ehliyet şartı istenip adayda yoksa "missingRequirements" alanına yaz.
-4. Adayın hariç tuttuğu görevler (örneğin gassal/gassallık) yalnızca o görev varsa UYGUN_DEGIL olarak işaretle.
-5. Metinde/PDF'te geçmeyen bilgileri uydurma; emin değilsen verdict "INCELEME_GEREKLI" ver.
+SIFIR TOLERANS KARAR KURALLARI:
+1. "UYGUN" (matchScore: 100) YALNIZCA şu durumda verilir: İlanda adayın **tüm şartlarını eksiksiz karşılayarak bugün başvurabileceği en az 1 somut kadro** açıkça yer alıyorsa (örneğin: "Herhangi bir ortaöğretim kurumundan mezun olmak / Lise mezunu", KPSS şartı yok veya KPSS P94 en az <= ${profile.kpssScore}, istenen ek sertifika/tecrübe/C-D ehliyet/engelli şartı YOK). O kadroları "eligiblePositions" listesine tek tek yaz.
+2. Aşağıdaki durumların HERHANGİ BİRİNDE KESİNLİKLE "UYGUN_DEGIL" ve matchScore: 0 ver (ASLA 60-70 gibi yüksek veya kısmi puan verme!):
+   - İlan sadece Lisans veya Ön Lisans mezunu alıyorsa.
+   - Lise kadrosu var ama sadece başka bir meslek lisesi alanı (Elektrik, Makine, Bilişim, Sağlık/Hemşirelik, Tesisat, Aşçılık, Çocuk Gelişimi vb.) istiyorsa.
+   - Adayın girebileceği lise kadrosu için KPSS taban puanı ${profile.kpssScore}'den yüksekse (örneğin en az 70 puan istiyorsa).
+   - Adayın girebileceği lise kadrosu için adayda olmayan sertifika (6225 PC, 6551 Güvenlik, Kalorifer, SRC), tecrübe (SGK hizmet dökümü), C/D ehliyet veya engelli/eski hükümlü şartı istiyorsa.
+   - Adayın girebileceği tek kadro hariç tuttuğu bir görevse (örn. Gassal).
+3. Sadece metin/PDF içinde öğrenim veya KPSS şartı gerçekten hiç yazmıyorsa "INCELEME_GEREKLI" ve matchScore: 0 ver. Asla varsayım yapıp "UYGUN" deme!
 
-SADECE aşağıdaki JSON şemasında yanıt ver:
+SADECE şu JSON formatında yanıt ver:
 {
-  "verdict": "UYGUN" | "KISMEN_UYGUN" | "UYGUN_DEGIL" | "INCELEME_GEREKLI",
-  "matchScore": 0 ile 100 arası tam sayı,
-  "summary": "Adaya yönelik net, 2-3 cümlelik Türkçe özet ve tavsiye.",
+  "verdict": "UYGUN" | "UYGUN_DEGIL" | "INCELEME_GEREKLI",
+  "matchScore": 100 veya 0,
+  "summary": "Neden %100 uygun olduğunu veya neden elendiğini 2 net Türkçe cümleyle yaz.",
   "kpssRequired": true | false | null,
   "minKpssScore": sayı veya null,
-  "educationRequired": "İlanın istediği mezuniyet seviyesi (kısa)",
-  "eligiblePositions": ["Adayın başvurabileceği alt kadrolar"],
-  "missingRequirements": ["Adayda eksik olan veya engel teşkil eden şartlar"],
-  "deadline": "Son başvuru tarihi (kısa metin) veya null",
-  "howToApply": "Başvuru kanalı ve yöntemi (örn: Kariyer Kapısı / e-Devlet, şahsen vb.)"
+  "educationRequired": "İlanın istediği mezuniyet seviyesi (örn: Sadece Lisans, Lise/Önlisans/Lisans vb.)",
+  "eligiblePositions": ["Sadece adayın %100 şartını sağladığı somut kadro adları; yoksa boş liste []"],
+  "missingRequirements": ["Elenme sebebi olan net şartlar; uygunsa boş liste []"],
+  "deadline": "Son başvuru tarihi veya null",
+  "howToApply": "Başvuru kanalı (örn: Kariyer Kapısı / e-Devlet)"
 }
 
 İLAN BİLGİSİ:
@@ -172,7 +175,7 @@ ${textContent}`;
     body: JSON.stringify({
       contents: [{ role: 'user', parts }],
       generationConfig: {
-        temperature: 0.1,
+        temperature: 0.0,
         responseMimeType: 'application/json',
       },
     }),
@@ -196,17 +199,24 @@ ${textContent}`;
   }
 
   const parsed = JSON.parse(rawJson) as Omit<AiAnalysisResult, 'analyzedAt'>;
+  const strictVerdict: AiAnalysisResult['verdict'] =
+    parsed.verdict === 'UYGUN'
+      ? 'UYGUN'
+      : parsed.verdict === 'INCELEME_GEREKLI'
+        ? 'INCELEME_GEREKLI'
+        : 'UYGUN_DEGIL';
+
   const analysis: AiAnalysisResult = {
-    verdict: parsed.verdict || 'INCELEME_GEREKLI',
-    matchScore:
-      typeof parsed.matchScore === 'number'
-        ? Math.max(0, Math.min(100, Math.round(parsed.matchScore)))
-        : 50,
+    verdict: strictVerdict,
+    matchScore: strictVerdict === 'UYGUN' ? 100 : 0,
     summary: parsed.summary || 'Analiz tamamlandı.',
     kpssRequired: typeof parsed.kpssRequired === 'boolean' ? parsed.kpssRequired : null,
     minKpssScore: typeof parsed.minKpssScore === 'number' ? parsed.minKpssScore : null,
     educationRequired: parsed.educationRequired || 'İlan detayına bakınız',
-    eligiblePositions: Array.isArray(parsed.eligiblePositions) ? parsed.eligiblePositions : [],
+    eligiblePositions:
+      strictVerdict === 'UYGUN' && Array.isArray(parsed.eligiblePositions)
+        ? parsed.eligiblePositions
+        : [],
     missingRequirements: Array.isArray(parsed.missingRequirements)
       ? parsed.missingRequirements
       : [],

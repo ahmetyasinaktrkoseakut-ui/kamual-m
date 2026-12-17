@@ -39,18 +39,16 @@ export default function AnalysisDrawer({
   const verdictStyle =
     ai?.verdict === 'UYGUN'
       ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-      : ai?.verdict === 'KISMEN_UYGUN' || ai?.verdict === 'INCELEME_GEREKLI'
+      : ai?.verdict === 'INCELEME_GEREKLI'
         ? 'border-amber-200 bg-amber-50 text-amber-800'
         : 'border-rose-200 bg-rose-50 text-rose-800';
 
   const verdictLabel =
     ai?.verdict === 'UYGUN'
-      ? 'Şartlarınıza Uygun — Başvurabilirsiniz'
-      : ai?.verdict === 'KISMEN_UYGUN'
-        ? 'Kısmen Uygun — Alt Kadroları Kontrol Edin'
-        : ai?.verdict === 'INCELEME_GEREKLI'
-          ? 'Ek İnceleme Gerekli'
-          : 'Şartlarınızla Uyumsuz';
+      ? '%100 Şartlarınıza Uygun — Başvurabilirsiniz'
+      : ai?.verdict === 'INCELEME_GEREKLI'
+        ? 'Metinde Şartlar Eksik — Kaynağı İnceleyin'
+        : 'Şartlarınızla Uyumsuz (Elendi)';
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/45 backdrop-blur-xs">

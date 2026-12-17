@@ -115,12 +115,10 @@ export async function scrapeKariyerKapisi(): Promise<JobListing[]> {
     });
   });
 
-  // Enrich up to 14 non-academic items with official preview API details (concurreny 4)
-  const candidates = items
-    .filter((i) => i.guid && i.category !== 'akademik')
-    .slice(0, 14);
+  // Enrich ALL non-academic items with official preview API details (concurrency 8)
+  const candidates = items.filter((i) => i.guid && i.category !== 'akademik');
 
-  const batchSize = 4;
+  const batchSize = 8;
   for (let i = 0; i < candidates.length; i += batchSize) {
     const batch = candidates.slice(i, i + batchSize);
     await Promise.all(
@@ -129,8 +127,8 @@ export async function scrapeKariyerKapisi(): Promise<JobListing[]> {
         const preview = await fetchKariyerKapisiDetail(item.guid);
         if (!preview) return;
         const plain = stripHtmlAndBbCode(preview.ilanMetni || '');
-        const meta = extractMetadataFromText(`${item.title} ${plain.slice(0, 4000)}`);
-        item.rawSummary = plain.slice(0, 600) || item.rawSummary;
+        const meta = extractMetadataFromText(`${item.title} ${plain.slice(0, 8000)}`);
+        item.rawSummary = plain.slice(0, 1500) || item.rawSummary;
         if (preview.kontenjan && preview.kontenjan > 0) item.quota = preview.kontenjan;
         else if (meta.quota) item.quota = meta.quota;
         if (preview.bitTarih) {
